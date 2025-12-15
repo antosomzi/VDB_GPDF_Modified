@@ -101,11 +101,20 @@ class VDBGPDFMapper {
                                                 geometry_msgs::msg::Point end, int idnum, float color[]);
   
   void setConfig();
+  void waitMappingCompletion() ;
   void mapIntegrateProcess();
 
+
+  void processBagFile(const std::string & bagfile, const std::string & topic=std::string()) ;
+  void processBagFile(const std::string & bagfile, const std::set<std::string> & topics) ;
+  bool saveMap(const std::string & path, double resolution) ;
+
+#if 0
+  // Undefined
   void processPointCloudMessage(
       const sensor_msgs::msg::PointCloud2::SharedPtr &pointcloud_msg,
       const Eigen::Matrix4d &tf_matrix);
+#endif
 
   template <typename PCLPoint>
   void filterptRange(const typename pcl::PointCloud<PCLPoint> &pointcloud_pcl,

@@ -15,7 +15,7 @@ namespace common {
   
 // Constructor for Transformer
 Transformer::Transformer(std::shared_ptr<rclcpp::Node> node)
-: node_(node), buffer_(node->get_clock()), tf_listener_(buffer_){
+: node_(node), buffer_(node->get_clock()), bag_buffer_(node->get_clock()), tf_listener_(buffer_){
     RCLCPP_INFO(node_->get_logger(), "Transformer initializing.");
     node_->declare_parameter<std::string>("world_frame", "map");
     node_->declare_parameter<std::string>("child_frame", "base_link");
@@ -60,7 +60,7 @@ Transformer::Transformer(std::shared_ptr<rclcpp::Node> node)
     node_->declare_parameter<std::string>("tf_topic", "/tf_topic");
     node_->declare_parameter<std::string>("odom_topic", "/odom_topic");
 
-    // [0:tf_tree, 1:tf_topic, 2:odom_topic]
+    // [0:tf_tree, 1:tf_topic, 2:odom_topic, 3:bag_input]
     if (pose_source_ == 1) {
         std::string tf_topic_;
         
@@ -74,6 +74,8 @@ Transformer::Transformer(std::shared_ptr<rclcpp::Node> node)
         odom_sub_ = node_->create_subscription<nav_msgs::msg::Odometry>(
             odom_topic_, 40, std::bind(&Transformer::odomCallback, this, std::placeholders::_1));
         RCLCPP_INFO(node_->get_logger(), "Using Odometry topic: %s", odom_topic_.c_str());
+    } else if (pose_source_ == 3) {
+        bag_buffer_.setUsingDedicatedThread(true);
     }
 
     RCLCPP_INFO(node_->get_logger(), "Transformer initialized successfully.");
@@ -99,6 +101,23 @@ bool Transformer::lookUpTransformfromSource(const sensor_msgs::msg::PointCloud2:
             return true;
         }
         RCLCPP_WARN(node_->get_logger(), "Please check the tf tree between: %s and %s",
+                    child_frame_.c_str(), world_frame_.c_str());
+        return false;
+    } else if (pose_source_ == 3) { // not tested yet since we
+        rclcpp::Duration tolerance_ = rclcpp::Duration(0, 1000);
+        if (bag_buffer_.canTransform(world_frame_, child_frame_, timestamp, tolerance_)) {
+            geometry_msgs::msg::TransformStamped tf_msg_;
+            tf_msg_ = bag_buffer_.lookupTransform(world_frame_, child_frame_, timestamp, tolerance_);
+            std::vector<double> pose = {tf_msg_.transform.translation.x, tf_msg_.transform.translation.y,
+                                        tf_msg_.transform.translation.z, tf_msg_.transform.rotation.w,
+                                        tf_msg_.transform.rotation.x, tf_msg_.transform.rotation.y,
+                                        tf_msg_.transform.rotation.z};
+            kindrQuatT res(kindrRotaT(pose[3], pose[4], pose[5], pose[6]),
+                            Eigen::Matrix<double, 3, 1>(pose[0], pose[1], pose[2]));
+            kindrT2Eigen(tf_matrix, res);
+            return true;
+        }
+        RCLCPP_WARN(node_->get_logger(), "BagBuffer: Please check the tf tree between: %s and %s",
                     child_frame_.c_str(), world_frame_.c_str());
         return false;
     } else {
@@ -184,6 +203,9 @@ void Transformer::tfCallback(const geometry_msgs::msg::TransformStamped &transfo
                                 tf_msg_.translation.z, tf_msg_.rotation.w,
                                 tf_msg_.rotation.x, tf_msg_.rotation.y,
                                 tf_msg_.rotation.z};
+    if (pose_source_ == 3) {
+        bag_buffer_.setTransform(transform_msg,"bagreader",true);
+    }
     TimeWithPose_queue.push_back(std::make_pair(transform_msg.header.stamp, pose));
 }
 

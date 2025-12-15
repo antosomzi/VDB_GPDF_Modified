@@ -31,7 +31,7 @@ if (OPENMP_FOUND)
 endif()
 
 # OpenVDB
-list(APPEND CMAKE_MODULE_PATH "/usr/local/lib/cmake/OpenVDB")
+list(APPEND CMAKE_MODULE_PATH "/home/cedricp/local/lib/cmake/OpenVDB")
 find_package(OpenVDB REQUIRED)
 
 # Build library

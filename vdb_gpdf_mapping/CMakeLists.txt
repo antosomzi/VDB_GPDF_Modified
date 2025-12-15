@@ -26,6 +26,7 @@ find_package(Eigen3 REQUIRED)
 find_package(tf2_eigen REQUIRED)
 find_package(minkindr)
 find_package(pcl_conversions)
+find_package(rosbag2_transport REQUIRED)
 
 find_package(OpenMP REQUIRED)
 if (OPENMP_FOUND)
@@ -35,6 +36,7 @@ if (OPENMP_FOUND)
 endif()
 
 list(APPEND CMAKE_MODULE_PATH "/usr/local/lib/cmake/OpenVDB")
+list(APPEND CMAKE_MODULE_PATH "/home/cedricp/local/lib/cmake/OpenVDB")
 find_package(OpenVDB REQUIRED)
 
 # include
@@ -87,6 +89,7 @@ ament_target_dependencies(${PROJECT_NAME}
   vdb_gpdf_mapping_msgs
   tf2_eigen
   pcl_conversions
+  rosbag2_transport
 )
 
 # Executable
@@ -115,6 +118,36 @@ ament_target_dependencies(vdb_gpdf_mapping_node
   vdb_gpdf_mapping_msgs
   tf2_eigen
   minkindr
+  rosbag2_transport
+)
+        
+# Executable
+add_executable(vdb_gpdf_mapping_bag vdb_gpdf_mapping_bag.cpp)
+
+target_link_libraries(vdb_gpdf_mapping_bag ${PROJECT_NAME}
+  vdb_gpdf::vdb_gpdf
+  ${PCL_LIBRARIES}
+  glog::glog
+)
+
+ament_target_dependencies(vdb_gpdf_mapping_bag
+  rclcpp
+  std_msgs
+  sensor_msgs
+  geometry_msgs
+  nav_msgs
+  visualization_msgs
+  tf2
+  tf2_ros
+  tf2_sensor_msgs
+  PCL
+  glog
+  Eigen3
+  OpenVDB
+  vdb_gpdf_mapping_msgs
+  tf2_eigen
+  minkindr
+  rosbag2_transport
 )
         
 # Tests
@@ -136,6 +169,7 @@ install(TARGETS
 
 install(TARGETS
   vdb_gpdf_mapping_node
+  vdb_gpdf_mapping_bag
   testing
   DESTINATION lib/${PROJECT_NAME}
 )

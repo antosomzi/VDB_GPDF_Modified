@@ -29,11 +29,11 @@ vdb_gpdf_mapping_node:
     # 1: LogGPDF, refer the paper "Faithful Euclidean Distance Field from Log-Gaussian Process Implicit Surfaces"
     distance_method: 0
 
-    sensor_type: 0 # 0 for depth camera, 1 for lidar
-    voxel_size_local: 0.02
+    sensor_type: 1 # 0 for depth camera, 1 for lidar
+    voxel_size_local: 0.2
     voxel_overlapping: -1 # positive: enable with value; negative: disable
     voxel_downsample: 5 
-    voxel_size_global: 0.05
+    voxel_size_global: 0.2
 
     # 0 not use variance, constant weight
     # 1 for use variance, weight = 1-variance

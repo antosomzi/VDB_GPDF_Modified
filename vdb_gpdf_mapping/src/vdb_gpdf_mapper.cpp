@@ -30,6 +30,11 @@
 #include "vdb_gpdf_mapping_msgs/srv/points_query_map.hpp"
 
 
+#include "rclcpp/serialization.hpp"
+#include "rosbag2_transport/reader_writer_factory.hpp"
+#include "tf2_msgs/msg/tf_message.hpp"
+
+
 namespace vdb_gpdf_mapping {
   VDBGPDFMapper::VDBGPDFMapper(std::shared_ptr<rclcpp::Node> node)
   : node_(node), retrive_mpose(node)
@@ -66,6 +71,20 @@ namespace vdb_gpdf_mapping {
 
   // initial openvdb volume 
   openvdb::initialize();
+}
+
+void VDBGPDFMapper::waitMappingCompletion() {
+  rclcpp::Rate rate(10);
+  while (rclcpp::ok()) {
+    m_data.lock();
+    if (data_buf.empty()) {
+      m_data.unlock();
+      return;
+    } else {
+      m_data.unlock();
+      rate.sleep();
+    }
+  }
 }
 
 void VDBGPDFMapper::mapIntegrateProcess() {
@@ -184,6 +203,112 @@ void VDBGPDFMapper::mapIntegrateProcess() {
   }
 }
 
+void VDBGPDFMapper::processBagFile(const std::string & bagfile, const std::string & topic) {
+    std::set<std::string> ss;
+    if (topic.empty()) {
+        ss.insert(lidar_topic_);
+    } else {
+        ss.insert(topic);
+    }
+    processBagFile(bagfile,ss);
+}
+
+
+void VDBGPDFMapper::processBagFile(const std::string & bagfile, const std::set<std::string> & topics) {
+    std::string tf_topic, tf_static_topic;
+    // Declared in transform_align
+    // node_->declare_parameter<std::string>("tf_topic", "/tf");
+    node_->declare_parameter<std::string>("tf_static_topic", "/tf_static");
+    node_->get_parameter("tf_topic", tf_topic);
+    node_->get_parameter("tf_static_topic", tf_static_topic);
+    rclcpp::Serialization<sensor_msgs::msg::PointCloud2> pc_serialization;
+    rclcpp::Serialization<tf2_msgs::msg::TFMessage> tf2_serialization;
+    std::unique_ptr<rosbag2_cpp::Reader> reader;
+    rosbag2_storage::StorageOptions storage_options;
+    storage_options.uri = bagfile;
+    reader = rosbag2_transport::ReaderWriterFactory::make_reader(storage_options);
+    reader->open(storage_options);
+
+    typedef std::list<sensor_msgs::msg::PointCloud2::SharedPtr> PCQ;
+    PCQ Q1, Q2;
+    PCQ *pQ1 = &Q1, *pQ2=&Q2;
+
+    typedef std::pair<std::string,std::string> StaticTfKey;
+    typedef std::map<StaticTfKey,geometry_msgs::msg::TransformStamped> StaticTfMap;
+    StaticTfMap static_tf;
+
+    size_t counter = 0;
+    RCLCPP_INFO(node_->get_logger(),"Processing bag '%s'",bagfile.c_str());
+    for(auto s=topics.begin();s!=topics.end();s++) {
+        RCLCPP_INFO(node_->get_logger(),"Topic: %s",s->c_str());
+    }
+    while (reader->has_next()) {
+        rosbag2_storage::SerializedBagMessageSharedPtr msg = reader->read_next();
+        rclcpp::SerializedMessage serialized_msg(*msg->serialized_data);
+        if (msg->topic_name == tf_static_topic) {
+            tf2_msgs::msg::TFMessage::SharedPtr ros_msg = std::make_shared<tf2_msgs::msg::TFMessage>();
+            tf2_serialization.deserialize_message(&serialized_msg, ros_msg.get());
+            for(size_t i=0;i<ros_msg->transforms.size();i++) {
+                const geometry_msgs::msg::TransformStamped & T = ros_msg->transforms[i];
+                StaticTfKey key(T.header.frame_id,T.child_frame_id);
+                auto it = static_tf.find(key);
+                if (it==static_tf.end()) {
+                    static_tf[key] = T;
+                }
+            }
+        } else if (msg->topic_name == tf_topic) {
+            tf2_msgs::msg::TFMessage::SharedPtr ros_msg = std::make_shared<tf2_msgs::msg::TFMessage>();
+            tf2_serialization.deserialize_message(&serialized_msg, ros_msg.get());
+            rclcpp::Time tlatest;
+            for(size_t i=0;i<ros_msg->transforms.size();i++) {
+                const geometry_msgs::msg::TransformStamped & T = ros_msg->transforms[i];
+                retrive_mpose.tfCallback(T);
+                rclcpp::Time theader(T.header.stamp);
+                if (theader.seconds() > tlatest.seconds()) {
+                    tlatest = theader;
+                }
+            }
+            for (StaticTfMap::iterator it=static_tf.begin();it!=static_tf.end();it++) {
+                it->second.header.stamp = tlatest;
+                retrive_mpose.tfCallback(it->second);
+            }
+            pQ2->clear();
+            for (auto it=pQ1->begin();it!=pQ1->end();it++) {
+                Eigen::Matrix4d tf_matrix;
+                if (retrive_mpose.lookUpTransformfromSource(*it,tf_matrix)) {
+                    points_callback(*it);
+                } else {
+                    pQ2->push_back(*it);
+                }
+            }
+            std::swap(pQ1,pQ2);
+        } else if (topics.find(msg->topic_name) != topics.end()) {
+            counter += 1;
+            if (counter % 100 == 0) {
+                RCLCPP_INFO(node_->get_logger(),"Processed %d clouds",int(counter));
+            }
+            sensor_msgs::msg::PointCloud2::SharedPtr ros_msg = std::make_shared<sensor_msgs::msg::PointCloud2>();
+            pc_serialization.deserialize_message(&serialized_msg, ros_msg.get());
+            Eigen::Matrix4d tf_matrix;
+            for (StaticTfMap::iterator it=static_tf.begin();it!=static_tf.end();it++) {
+                it->second.header.stamp = ros_msg->header.stamp;
+                retrive_mpose.tfCallback(it->second);
+            }
+            if (retrive_mpose.lookUpTransformfromSource(ros_msg,tf_matrix)) {
+                points_callback(ros_msg);
+            } else {
+                pQ1->push_back(ros_msg);
+            }
+        }
+    }
+
+    reader->close();
+    RCLCPP_INFO(node_->get_logger(),"Completed bag '%s'",bagfile.c_str());
+}
+
+
+
+
 void VDBGPDFMapper::points_callback(
     const sensor_msgs::msg::PointCloud2::SharedPtr input) {
   Eigen::Matrix4d tf_matrix = Eigen::Matrix4d::Identity();
@@ -222,6 +347,7 @@ void VDBGPDFMapper::points_callback(
   pcl::transformPointCloud(cloud_filter, trans_cloud, tf_matrix.cast<float>());
   std::vector<Eigen::Vector3d> points;
   common::PCL2Eigen(trans_cloud, points);
+  // RCLCPP_INFO(node_->get_logger(), "Adding point cloud with %lu points",trans_cloud.size());
 
   m_data.lock();
   if(enable_databuf_ == true){
@@ -275,11 +401,15 @@ void VDBGPDFMapper::filterptRange(
 void VDBGPDFMapper::saveMap_callback(
   const std::shared_ptr<vdb_gpdf_mapping_msgs::srv::SaveMap::Request> req,
   std::shared_ptr<vdb_gpdf_mapping_msgs::srv::SaveMap::Response> res) {
+    res->success = saveMap(req->path,req->filter_res);
+}
+
+bool VDBGPDFMapper::saveMap(const std::string & path, double resolution) {
     std::cout << "=================== SAVE PROCESS START ======================"
               << std::endl;
-    double save_map_filter_res = req->filter_res;
+    double save_map_filter_res = resolution;
     TIC;
-    std::string save_map_path = req->path;
+    std::string save_map_path = path;
     
     m_fullmap.lock();
     auto [vertices, triangles, color_] = gsdf_volume->ExtractTriangleMesh(
@@ -399,9 +529,9 @@ void VDBGPDFMapper::saveMap_callback(
       stream << std::endl;
     }
 
-    res->success = true;
     std::cout << "=================== SAVE PROCESS END ======================"
               << std::endl;
+    return true;
 }
 
 void VDBGPDFMapper::pointsQueryMap_callback(

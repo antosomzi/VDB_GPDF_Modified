@@ -64,11 +64,11 @@
        Eigen::Matrix4d& tf_matrix);
    inline std::string getWorldframe() { return world_frame_; };
  
+   void tfCallback(const geometry_msgs::msg::TransformStamped& input);
+ 
   private:
    bool tfTreeRead(const rclcpp::Time& timestamp, const rclcpp::Duration& tolerance,
                    geometry_msgs::msg::TransformStamped& transform);
- 
-   void tfCallback(const geometry_msgs::msg::TransformStamped& input);
  
    void odomCallback(const nav_msgs::msg::Odometry& input);
  
@@ -76,7 +76,7 @@
    rclcpp::Subscription<geometry_msgs::msg::TransformStamped>::SharedPtr tf_sub_;
    rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
  
-   tf2_ros::Buffer buffer_;
+   tf2_ros::Buffer buffer_, bag_buffer_;
    tf2_ros::TransformListener tf_listener_;
  
    // save all pose queue
