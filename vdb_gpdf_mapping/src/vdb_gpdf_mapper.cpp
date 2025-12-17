@@ -248,6 +248,9 @@ void VDBGPDFMapper::processBagFile(const std::string & bagfile, const std::set<s
         RCLCPP_INFO(node_->get_logger(),"Topic: %s",s->c_str());
     }
     while (reader->has_next()) {
+        if (!rclcpp::ok()) {
+            break;
+        }
         rosbag2_storage::SerializedBagMessageSharedPtr msg = reader->read_next();
         rclcpp::SerializedMessage serialized_msg(*msg->serialized_data);
         if (msg->topic_name == tf_static_topic) {
