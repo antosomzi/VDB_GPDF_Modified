@@ -18,7 +18,7 @@ Transformer::Transformer(std::shared_ptr<rclcpp::Node> node)
 : node_(node), buffer_(node->get_clock()), bag_buffer_(node->get_clock()), tf_listener_(buffer_){
     RCLCPP_INFO(node_->get_logger(), "Transformer initializing.");
     node_->declare_parameter<std::string>("world_frame", "map");
-    node_->declare_parameter<std::string>("child_frame", "base_link");
+    node_->declare_parameter<std::string>("child_frame", "");
     node_->declare_parameter<int>("pose_source", 0);
     node_->declare_parameter<double>("timestamp_tolerance_ms", 1.0);
 
@@ -85,12 +85,16 @@ Transformer::Transformer(std::shared_ptr<rclcpp::Node> node)
 bool Transformer::lookUpTransformfromSource(const sensor_msgs::msg::PointCloud2::SharedPtr &input,
                                             Eigen::Matrix4d &tf_matrix) {
     rclcpp::Time timestamp = input->header.stamp;
+    std::string child_frame_id(child_frame_);
+    if (child_frame_id.empty()) {
+        child_frame_id = input->header.frame_id;
+    }
     // [0:tf_tree, 1:tf_topic, 2:odom_topic]
     if (pose_source_ == 0) { // not tested yet since we
         rclcpp::Duration tolerance_ = rclcpp::Duration(0, 1000);
-        if (buffer_.canTransform(world_frame_, child_frame_, timestamp, tolerance_)) {
+        if (buffer_.canTransform(world_frame_, child_frame_id, timestamp, tolerance_)) {
             geometry_msgs::msg::TransformStamped tf_msg_;
-            tf_msg_ = buffer_.lookupTransform(world_frame_, child_frame_, timestamp, tolerance_);
+            tf_msg_ = buffer_.lookupTransform(world_frame_, child_frame_id, timestamp, tolerance_);
             std::vector<double> pose = {tf_msg_.transform.translation.x, tf_msg_.transform.translation.y,
                                         tf_msg_.transform.translation.z, tf_msg_.transform.rotation.w,
                                         tf_msg_.transform.rotation.x, tf_msg_.transform.rotation.y,
@@ -101,13 +105,13 @@ bool Transformer::lookUpTransformfromSource(const sensor_msgs::msg::PointCloud2:
             return true;
         }
         RCLCPP_WARN(node_->get_logger(), "Please check the tf tree between: %s and %s",
-                    child_frame_.c_str(), world_frame_.c_str());
+                    child_frame_id.c_str(), world_frame_.c_str());
         return false;
     } else if (pose_source_ == 3) { // not tested yet since we
         rclcpp::Duration tolerance_ = rclcpp::Duration(0, 1000);
-        if (bag_buffer_.canTransform(world_frame_, child_frame_, timestamp, tolerance_)) {
+        if (bag_buffer_.canTransform(world_frame_, child_frame_id, timestamp, tolerance_)) {
             geometry_msgs::msg::TransformStamped tf_msg_;
-            tf_msg_ = bag_buffer_.lookupTransform(world_frame_, child_frame_, timestamp, tolerance_);
+            tf_msg_ = bag_buffer_.lookupTransform(world_frame_, child_frame_id, timestamp, tolerance_);
             std::vector<double> pose = {tf_msg_.transform.translation.x, tf_msg_.transform.translation.y,
                                         tf_msg_.transform.translation.z, tf_msg_.transform.rotation.w,
                                         tf_msg_.transform.rotation.x, tf_msg_.transform.rotation.y,
@@ -118,7 +122,7 @@ bool Transformer::lookUpTransformfromSource(const sensor_msgs::msg::PointCloud2:
             return true;
         }
         RCLCPP_WARN(node_->get_logger(), "BagBuffer: Please check the tf tree between: %s and %s",
-                    child_frame_.c_str(), world_frame_.c_str());
+                    child_frame_id.c_str(), world_frame_.c_str());
         return false;
     } else {
         if (TimeWithPose_queue.empty()) {

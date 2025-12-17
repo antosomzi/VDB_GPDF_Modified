@@ -101,7 +101,7 @@ class VDBGPDFMapper {
                                                 geometry_msgs::msg::Point end, int idnum, float color[]);
   
   void setConfig();
-  void waitMappingCompletion() ;
+  void waitMappingCompletion(size_t queue_size=0) ;
   void mapIntegrateProcess();
 
 
@@ -157,6 +157,7 @@ class VDBGPDFMapper {
   std::thread integrate_thread;
 
   std::string lidar_topic_ = "/odom_lidar";
+  int debug_num_scan_ = -1;
   bool debug_print_ = false;
   bool enable_databuf_ = false;
   bool has_rgb_ = false;

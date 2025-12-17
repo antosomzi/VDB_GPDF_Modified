@@ -595,13 +595,21 @@ void VDBVolume::GenerateVoxelsToUpdate(
                    const std::vector<int> &voxelsToUpdateSig){
   pcl::PointCloud<pcl::PointXYZRGBA>::Ptr cloudS(new pcl::PointCloud<pcl::PointXYZRGBA>);
   size_t voxelsToUpdate_size = voxelsToUpdate.size();
+  std::vector<size_t> ptOrigin;
   for (size_t testIdx = 0; testIdx < voxelsToUpdate_size; testIdx = testIdx+1) {
         pcl::PointXYZRGBA pt;
         pt.x = static_cast<float>(voxelsToUpdate[testIdx].x());
         pt.y = static_cast<float>(voxelsToUpdate[testIdx].y());
         pt.z = static_cast<float>(voxelsToUpdate[testIdx].z());
         // pt.a = static_cast<float>(voxelsToUpdateSig[testIdx]);
+        if (std::isnan(pt.x) || std::isnan(pt.y) || std::isnan(pt.z)) {
+            continue;
+        }
+        if (!std::isfinite(pt.x) || !std::isfinite(pt.y) || !std::isfinite(pt.z)) {
+            continue;
+        }
         cloudS->push_back(pt);
+        ptOrigin.push_back(testIdx);
   }
 
   pcl::PointCloud<pcl::PointXYZRGBA>::Ptr cloudT(new pcl::PointCloud<pcl::PointXYZRGBA>);
@@ -611,6 +619,12 @@ void VDBVolume::GenerateVoxelsToUpdate(
     pt.x = static_cast<float>(localGPsCenters[targetIdx].x());
     pt.y = static_cast<float>(localGPsCenters[targetIdx].y());
     pt.z = static_cast<float>(localGPsCenters[targetIdx].z());
+    if (std::isnan(pt.x) || std::isnan(pt.y) || std::isnan(pt.z)) {
+        continue;
+    }
+    if (!std::isfinite(pt.x) || !std::isfinite(pt.y) || !std::isfinite(pt.z)) {
+        continue;
+    }
     cloudT->push_back(pt);
   }
 
@@ -619,7 +633,7 @@ void VDBVolume::GenerateVoxelsToUpdate(
   int knne = 1; // we did not use smooth minimum in the local gpdf
   std::vector<double> disAllTesting, varAllTesting, rrAllTesting, ggAllTesting, bbAllTesting;
 
-  for (size_t testIdx = 0; testIdx < voxelsToUpdate_size; testIdx = testIdx+1) {
+  for (size_t testIdx = 0; testIdx < cloudS->points.size(); testIdx = testIdx+1) {
     disAllTesting.push_back(10);
     rrAllTesting.push_back(10);
     ggAllTesting.push_back(10);
@@ -634,25 +648,26 @@ void VDBVolume::GenerateVoxelsToUpdate(
   pcl::search::KdTree<pcl::PointXYZRGBA>::Ptr kdtree(new pcl::search::KdTree<pcl::PointXYZRGBA>);
 	kdtree->setInputCloud(cloudT);
 	
-	for (size_t idxSource = 0; idxSource < voxelsToUpdate_size; idxSource++)
-	{
-    std::vector<int> pointIdxNKNSearch;
-	  std::vector<float> pointNKNSquaredDistance;
-		if (kdtree->nearestKSearch(cloudS->points[idxSource], knne, pointIdxNKNSearch, pointNKNSquaredDistance) > 0)
-		{
-      for (size_t idxCloseSearch = 0; idxCloseSearch < pointIdxNKNSearch.size(); idxCloseSearch++){
-        indicesKNN[idxSource*knne+idxCloseSearch] = pointIdxNKNSearch[idxCloseSearch];
-        distancesKNN[idxSource*knne+idxCloseSearch] = pointNKNSquaredDistance[idxCloseSearch];
-      }
-		}
-	}
+	for (size_t idxSource = 0; idxSource < cloudS->points.size(); idxSource++)
+    {
+        std::vector<int> pointIdxNKNSearch;
+        std::vector<float> pointNKNSquaredDistance;
+        if (kdtree->nearestKSearch(cloudS->points[idxSource], knne, pointIdxNKNSearch, pointNKNSquaredDistance) > 0)
+        {
+            for (size_t idxCloseSearch = 0; idxCloseSearch < pointIdxNKNSearch.size(); idxCloseSearch++){
+                indicesKNN[idxSource*knne+idxCloseSearch] = pointIdxNKNSearch[idxCloseSearch];
+                distancesKNN[idxSource*knne+idxCloseSearch] = pointNKNSquaredDistance[idxCloseSearch];
+            }
+        }
+    }
 
   size_t indicesKNN_size = indicesKNN.size();
   omp_set_num_threads(12);
   #pragma omp parallel for
   for (size_t testIdx = 0; testIdx < indicesKNN_size; testIdx = testIdx+knne) {
     EVectorX xt(3);
-    xt << voxelsToUpdate[testIdx/knne].x(),voxelsToUpdate[testIdx/knne].y(),voxelsToUpdate[testIdx/knne].z();
+    size_t origin = ptOrigin[testIdx/knne];
+    xt << voxelsToUpdate[origin].x(),voxelsToUpdate[origin].y(),voxelsToUpdate[origin].z();
     double totalVal = 0;
     double totalVar = 0;
     // double totalExp = 0;

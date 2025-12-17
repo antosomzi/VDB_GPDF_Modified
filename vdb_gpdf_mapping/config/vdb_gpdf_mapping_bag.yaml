@@ -13,6 +13,7 @@ vdb_gpdf_mapping_bag:
     world_frame: "utm_local_gte"
     timestamp_tolerance_ms: 1.0
 
+    debug_num_scan: -1
     debug_print: true
     enable_databuf: true
 
@@ -21,7 +22,7 @@ vdb_gpdf_mapping_bag:
     max_height: 5.0 # ignore points higher than this value default 5.0
 
     fill_holes: true
-    use_color: true
+    use_color: false
 
     sdf_trunc: 0.1 # this param is for vdbfusion comparison
     space_carving: true # this param is for vdbfusion comparison
@@ -31,10 +32,10 @@ vdb_gpdf_mapping_bag:
     distance_method: 0
 
     sensor_type: 1 # 0 for depth camera, 1 for lidar
-    voxel_size_local: 0.5
+    voxel_size_local: 0.1
     voxel_overlapping: -1 # positive: enable with value; negative: disable
-    voxel_downsample: 5 
-    voxel_size_global: 0.5
+    voxel_downsample: 1 
+    voxel_size_global: 0.1
 
     # 0 not use variance, constant weight
     # 1 for use variance, weight = 1-variance
@@ -62,10 +63,10 @@ vdb_gpdf_mapping_bag:
     map_noise: 0.01
 
     # color range is 0 to 255, color_scale = 1/((length_scale)^2), length_scale is the same definition as in gp se kernel
-    color_scale: 10.0
+    color_scale: 50.0
 
     # big value to smooth good global distance inference, for example 10 to 100, but toooo big value will cause numerical issue
-    smooth_param: 100.0
+    smooth_param: 50.0
 
     # Static Transform
     invert_static_tf: False

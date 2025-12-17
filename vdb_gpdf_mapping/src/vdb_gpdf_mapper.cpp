@@ -73,11 +73,11 @@ namespace vdb_gpdf_mapping {
   openvdb::initialize();
 }
 
-void VDBGPDFMapper::waitMappingCompletion() {
-  rclcpp::Rate rate(10);
+void VDBGPDFMapper::waitMappingCompletion(size_t queue_size) {
+  rclcpp::Rate rate(100);
   while (rclcpp::ok()) {
     m_data.lock();
-    if (data_buf.empty()) {
+    if (data_buf.size()<=queue_size) {
       m_data.unlock();
       return;
     } else {
@@ -88,15 +88,20 @@ void VDBGPDFMapper::waitMappingCompletion() {
 }
 
 void VDBGPDFMapper::mapIntegrateProcess() {
-  rclcpp::Rate rate(1.0);
+  rclcpp::Rate rate(100);
+  size_t count = 0;
   while (rclcpp::ok()) {
     m_data.lock();
     if (data_buf.empty()) {
       m_data.unlock();
-      RCLCPP_INFO(node_->get_logger(), "No data. Use ROS2 service to save map.");
+      count ++;
+      if (count == 200) {
+          RCLCPP_INFO(node_->get_logger(), "No data. Use ROS2 service to save map.");
+      }
       rate.sleep();
       continue;
     }
+    count = 0 ;
 
     int total_num = data_buf.size();
     if (debug_print_) {
@@ -286,6 +291,8 @@ void VDBGPDFMapper::processBagFile(const std::string & bagfile, const std::set<s
             counter += 1;
             if (counter % 100 == 0) {
                 RCLCPP_INFO(node_->get_logger(),"Processed %d clouds",int(counter));
+                waitMappingCompletion(100);
+                saveMap("temp",0.1);
             }
             sensor_msgs::msg::PointCloud2::SharedPtr ros_msg = std::make_shared<sensor_msgs::msg::PointCloud2>();
             pc_serialization.deserialize_message(&serialized_msg, ros_msg.get());
@@ -296,8 +303,13 @@ void VDBGPDFMapper::processBagFile(const std::string & bagfile, const std::set<s
             }
             if (retrive_mpose.lookUpTransformfromSource(ros_msg,tf_matrix)) {
                 points_callback(ros_msg);
+                // waitMappingCompletion(0);
             } else {
                 pQ1->push_back(ros_msg);
+            }
+            if ((debug_num_scan_>0) && (int(counter) >= debug_num_scan_)) {
+                RCLCPP_WARN(node_->get_logger(),"Exiting bag processing due to debug counter");
+                break;
             }
         }
     }
@@ -344,6 +356,9 @@ void VDBGPDFMapper::points_callback(
     filterptRange(pointcloud_pcl, cloud_filter, colors);
   }
 
+  if (cloud_filter.size()==0) {
+      return;
+  }
   pcl::transformPointCloud(cloud_filter, trans_cloud, tf_matrix.cast<float>());
   std::vector<Eigen::Vector3d> points;
   common::PCL2Eigen(trans_cloud, points);
@@ -379,8 +394,13 @@ void VDBGPDFMapper::filterptRange(
     for (auto item = pointcloud_pcl.begin(); item != pointcloud_pcl.end();
         item++, id++) {
       if (!(std::isfinite(item->x) && std::isfinite(item->y) &&
-            std::isfinite(item->z)))
+            std::isfinite(item->z))) {
         continue;
+      }
+      if (std::isnan(item->x) || std::isnan(item->y) ||
+            std::isnan(item->z)) {
+        continue;
+      }
       p.x = (double)item->x;
       p.y = (double)item->y;
       p.z = (double)item->z;
@@ -774,6 +794,7 @@ void VDBGPDFMapper::setConfig() {
   
   node_->declare_parameter<std::string>("lidar_topic", "/odom_lidar");
   node_->declare_parameter<bool>("debug_print", false);
+  node_->declare_parameter<int>("debug_num_scan", -1);
   node_->declare_parameter<bool>("enable_databuf", false);
 
   node_->declare_parameter<double>("min_scan_range", 0.0);
@@ -791,6 +812,7 @@ void VDBGPDFMapper::setConfig() {
 
   node_->get_parameter("lidar_topic", lidar_topic_);
   node_->get_parameter("debug_print", debug_print_);
+  node_->get_parameter("debug_num_scan", debug_num_scan_);
   node_->get_parameter("enable_databuf", enable_databuf_);
 
   node_->get_parameter("min_scan_range", config_.min_scan_range);
