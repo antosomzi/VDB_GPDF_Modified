@@ -59,6 +59,8 @@ int main(int argc, char **argv) {
   rclcpp::shutdown();
   RCLCPP_INFO(node->get_logger(), "Shutting down ROS2...");
   integrate_thread.join();
+  // Print processing summary
+  mapper->printStats();
   RCLCPP_INFO(node->get_logger(), "Integration thread joined. Exiting.");
 
 

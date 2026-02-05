@@ -71,6 +71,13 @@ namespace vdb_gpdf_mapping {
 
   // initial openvdb volume 
   openvdb::initialize();
+  // initialize counters
+  scans_received_ = 0;
+  scans_no_pose_ = 0;
+  scans_enqueued_ = 0;
+  scans_dropped_buffer_ = 0;
+  scans_processed_ = 0;
+  scans_errors_ = 0;
 }
 
 void VDBGPDFMapper::waitMappingCompletion(size_t queue_size) {
@@ -120,20 +127,42 @@ void VDBGPDFMapper::mapIntegrateProcess() {
     m_data.unlock();
 
     Eigen::Vector3d origin = tf_matrix.block<3, 1>(0, 3);
-    if (debug_print_) {
-      RCLCPP_INFO(node_->get_logger(), "Input pointcloud size: %zu", points.size());
+    scans_processed_++;
+
+    // --- LOGGING TO MODIFY START ---
+    // Force this print every 100 scans, or if coordinates look suspicious
+    if (debug_print_ || scans_processed_ % 100 == 0) {
+        RCLCPP_INFO(node_->get_logger(), 
+            "[INTEGRATION] #%d | Points: %zu | Origin: [%.2f, %.2f, %.2f] | Queue: %lu", 
+            scans_processed_, points.size(), origin.x(), origin.y(), origin.z(), data_buf.size());
+
+        if (std::isnan(origin.x()) || std::isinf(origin.x())) {
+            RCLCPP_ERROR(node_->get_logger(), "CRITICAL: NaN/Inf detected in Pose Origin!");
+        }
     }
+    // --- LOGGING TO MODIFY END ---
+
     TIC;
 
     // Note: simply pick one type of gsdf_volume.Integrate function to run
     // first one is for vdbgpdf, second one is for vdbfusion as comparision
-    m_fullmap.lock();
-    gsdf_volume->Integrate(points, color, origin,
-                          common::WeightFunction::constant_weight, globalGPsPoints, globalGPsPointsColor, 
-                          localGPsPoints, localQueryPoints, localQueryDis);
-    // gsdf_volume->Integrate(points, color, origin,
-    //                       common::WeightFunction::constant_weight);
-    m_fullmap.unlock();
+    try {
+      m_fullmap.lock();
+      gsdf_volume->Integrate(points, color, origin,
+                            common::WeightFunction::constant_weight, globalGPsPoints, globalGPsPointsColor, 
+                            localGPsPoints, localQueryPoints, localQueryDis);
+      m_fullmap.unlock();
+    } catch (const std::exception &ex) {
+      m_fullmap.unlock();
+      scans_errors_++;
+      RCLCPP_ERROR(node_->get_logger(), "Exception during Integrate(): %s", ex.what());
+      continue;
+    } catch (...) {
+      m_fullmap.unlock();
+      scans_errors_++;
+      RCLCPP_ERROR(node_->get_logger(), "Unknown exception during Integrate()");
+      continue;
+    }
     
     double current_time = timer.End();
     total_Integration_time_ += current_time;
@@ -299,6 +328,16 @@ void VDBGPDFMapper::processBagFile(const std::string & bagfile, const std::set<s
             }
             sensor_msgs::msg::PointCloud2::SharedPtr ros_msg = std::make_shared<sensor_msgs::msg::PointCloud2>();
             pc_serialization.deserialize_message(&serialized_msg, ros_msg.get());
+
+            // --- LOGGING TO ADD START ---
+            if (counter % 500 == 0) {
+                rclcpp::Time current_msg_time(ros_msg->header.stamp);
+                RCLCPP_INFO(node_->get_logger(), 
+                    "Bag Reader Status | Msg Time: %.2f | Pending Queue Size (pQ1): %lu | Processed Count: %lu", 
+                    current_msg_time.seconds(), pQ1->size(), counter);
+            }
+            // --- LOGGING TO ADD END ---
+
             Eigen::Matrix4d tf_matrix;
             for (StaticTfMap::iterator it=static_tf.begin();it!=static_tf.end();it++) {
                 it->second.header.stamp = ros_msg->header.stamp;
@@ -318,6 +357,14 @@ void VDBGPDFMapper::processBagFile(const std::string & bagfile, const std::set<s
     }
 
     reader->close();
+    
+    // --- FINAL SUMMARY LOG ---
+    RCLCPP_INFO(node_->get_logger(), "=== BAG PROCESSING SUMMARY ===");
+    RCLCPP_INFO(node_->get_logger(), "Total PointClouds read from bag: %lu", counter);
+    RCLCPP_INFO(node_->get_logger(), "PointClouds still pending (no TF found): %lu", pQ1->size());
+    if (pQ1->size() > 0) {
+        RCLCPP_WARN(node_->get_logger(), "WARNING: %lu frames were NEVER processed due to missing TFs!", pQ1->size());
+    }
     RCLCPP_INFO(node_->get_logger(),"Completed bag '%s'",bagfile.c_str());
 }
 
@@ -326,9 +373,11 @@ void VDBGPDFMapper::processBagFile(const std::string & bagfile, const std::set<s
 
 void VDBGPDFMapper::points_callback(
     const sensor_msgs::msg::PointCloud2::SharedPtr input) {
+  scans_received_++;
   Eigen::Matrix4d tf_matrix = Eigen::Matrix4d::Identity();
   if (!retrive_mpose.lookUpTransformfromSource(input, tf_matrix)) {
-    RCLCPP_INFO(node_->get_logger(), "Didn't find the pair pose, skip this message.");
+    scans_no_pose_++;
+    RCLCPP_INFO(node_->get_logger(), "Didn't find the pair pose, skip this message. (received: %d, no_pose: %d)", scans_received_, scans_no_pose_);
     return;
   }
   // Horrible hack fix to fix color parsing colors in PCL.
@@ -370,9 +419,14 @@ void VDBGPDFMapper::points_callback(
   m_data.lock();
   if(enable_databuf_ == true){
     data_buf.push(std::make_tuple(tf_matrix, points, colors));
+    scans_enqueued_++;
   }else{
     if(data_buf.size()<=1){
       data_buf.push(std::make_tuple(tf_matrix, points, colors));
+      scans_enqueued_++;
+    } else {
+      scans_dropped_buffer_++;
+      RCLCPP_WARN(node_->get_logger(), "[SCAN DROP] Buffer full (size: %d), dropped scan (total dropped: %d)", int(data_buf.size()), scans_dropped_buffer_);
     }
   }
   m_data.unlock();
@@ -393,15 +447,24 @@ void VDBGPDFMapper::filterptRange(
     if (config_.min_scan_range < 0 || config_.max_scan_range < 0)
       enable_filter = false;
 
+    // --- DEBUG COUNTERS ---
+    int filtered_nan = 0;
+    int filtered_too_close = 0;
+    int filtered_too_far = 0;
+    int filtered_too_high = 0;
+    int kept = 0;
+
     int id = 0;
     for (auto item = pointcloud_pcl.begin(); item != pointcloud_pcl.end();
         item++, id++) {
       if (!(std::isfinite(item->x) && std::isfinite(item->y) &&
             std::isfinite(item->z))) {
+        filtered_nan++;
         continue;
       }
       if (std::isnan(item->x) || std::isnan(item->y) ||
             std::isnan(item->z)) {
+        filtered_nan++;
         continue;
       }
       p.x = (double)item->x;
@@ -409,15 +472,32 @@ void VDBGPDFMapper::filterptRange(
       p.z = (double)item->z;
       if (enable_filter) {
         p_radius = sqrt(pow(p.x, 2.0) + pow(p.y, 2.0));
-        if (config_.min_scan_range < p_radius &&
-            p_radius < config_.max_scan_range && p.z < config_.max_height) {
+        if (p_radius <= config_.min_scan_range) {
+          filtered_too_close++;
+        } else if (p_radius >= config_.max_scan_range) {
+          filtered_too_far++;
+        } else if (p.z >= config_.max_height) {
+          filtered_too_high++;
+        } else {
           colors.push_back(common::convertColor(pointcloud_pcl.points[id]));
           cloud_filter.push_back(p);
+          kept++;
         }
       } else {
         colors.push_back(common::convertColor(pointcloud_pcl.points[id]));
         cloud_filter.push_back(p);
+        kept++;
       }
+    }
+
+    // Log every 100 scans
+    if (debug_print_ && scans_received_ % 100 == 0) {
+      RCLCPP_INFO(node_->get_logger(), 
+        "[FILTER] In:%lu | Kept:%d | NaN:%d | TooClose(<%0.1fm):%d | TooFar(>%0.1fm):%d | TooHigh(>%0.1fm):%d",
+        pointcloud_pcl.size(), kept, filtered_nan, 
+        config_.min_scan_range, filtered_too_close,
+        config_.max_scan_range, filtered_too_far,
+        config_.max_height, filtered_too_high);
     }
 }
 
@@ -829,6 +909,29 @@ void VDBGPDFMapper::setConfig() {
   RCLCPP_INFO(node_->get_logger(), "Lidar topic set to: '%s'", lidar_topic_.c_str());
 
   RCLCPP_INFO(node_->get_logger(), "VDBGPDFMapper initialized successfully.");
+}
+
+void VDBGPDFMapper::printStats() {
+  std::lock_guard<std::mutex> lock(m_data);
+  int remaining_in_buffer = static_cast<int>(data_buf.size());
+
+  RCLCPP_INFO(node_->get_logger(), "=== Processing summary ===");
+  RCLCPP_INFO(node_->get_logger(), "Total scans received: %d", scans_received_);
+  RCLCPP_INFO(node_->get_logger(), "Scans without pose (dropped): %d", scans_no_pose_);
+  RCLCPP_INFO(node_->get_logger(), "Scans dropped due to full buffer: %d", scans_dropped_buffer_);
+  RCLCPP_INFO(node_->get_logger(), "Scans enqueued: %d", scans_enqueued_);
+  RCLCPP_INFO(node_->get_logger(), "Scans processed: %d", scans_processed_);
+  RCLCPP_INFO(node_->get_logger(), "Scans failed during processing: %d", scans_errors_);
+  RCLCPP_INFO(node_->get_logger(), "Remaining scans in buffer at shutdown: %d", remaining_in_buffer);
+
+  int accounted = scans_no_pose_ + scans_dropped_buffer_ + scans_enqueued_;
+  if (accounted == scans_received_) {
+    RCLCPP_INFO(node_->get_logger(), "All scans accounted for by (no_pose + dropped_buffer + enqueued) == received");
+  } else {
+    RCLCPP_WARN(node_->get_logger(), "Some scans unaccounted for: received(%d) != no_pose(%d)+dropped(%d)+enqueued(%d)",
+                scans_received_, scans_no_pose_, scans_dropped_buffer_, scans_enqueued_);
+  }
+  RCLCPP_INFO(node_->get_logger(), "===========================");
 }
 
 }  // namespace vdb_gpdf_mapping

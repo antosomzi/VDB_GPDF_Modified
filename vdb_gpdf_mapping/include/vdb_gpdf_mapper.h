@@ -78,6 +78,8 @@ class VDBGPDFMapper {
 
   explicit VDBGPDFMapper(std::shared_ptr<rclcpp::Node> node);
   virtual ~VDBGPDFMapper() = default;
+  // Print processing summary and statistics
+  void printStats();
 
   // ROS callbacks.
   void points_callback(const sensor_msgs::msg::PointCloud2::SharedPtr input);
@@ -166,6 +168,13 @@ class VDBGPDFMapper {
   
   double total_Integration_time_ = 0;
   int total_frame_ = 0;
+  // Counters for logging and diagnostics
+  int scans_received_ = 0;
+  int scans_no_pose_ = 0;
+  int scans_enqueued_ = 0;
+  int scans_dropped_buffer_ = 0;
+  int scans_processed_ = 0;
+  int scans_errors_ = 0;
 };
 
 }  // namespace vdb_gpdf_mapping

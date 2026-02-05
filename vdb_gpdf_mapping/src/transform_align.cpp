@@ -151,51 +151,61 @@ bool Transformer::lookUpTransformfromSource(const sensor_msgs::msg::PointCloud2:
         }
     
         if (match_found) {
-          std::vector<double> pose = it->second;
+            std::vector<double> pose = it->second;
     
-          kindrQuatT res(kindrRotaT(pose[3], pose[4], pose[5], pose[6]),
+            kindrQuatT res(kindrRotaT(pose[3], pose[4], pose[5], pose[6]),
                          Eigen::Matrix<double, 3, 1>(pose[0], pose[1], pose[2]));
     
-          res = res * static_tf.inverse();
-          kindrT2Eigen(tf_matrix, res);
-          TimeWithPose_queue.erase(TimeWithPose_queue.begin(), it);
-          return true;
+            res = res * static_tf.inverse();
+            kindrT2Eigen(tf_matrix, res);
+            TimeWithPose_queue.erase(TimeWithPose_queue.begin(), it);
+            return true;
         } else {
-          // If we think we have an inexact match, have to check that we're still
-          // within bounds and interpolate.
-          if (it == TimeWithPose_queue.begin() || it == TimeWithPose_queue.end()) {
-            RCLCPP_WARN(node_->get_logger(),
-            "No match found for transform timestamp: %ld as transform queue is not aligned.",
-            timestamp.nanoseconds());
-            return false;
-          }
-          std::vector<double> pose = it->second;
-          kindrQuatT tf_newest(
-              kindrRotaT(pose[3], pose[4], pose[5], pose[6]),
-              Eigen::Matrix<double, 3, 1>(pose[0], pose[1], pose[2]));
+            // If we think we have an inexact match, have to check that we're still
+            // within bounds and interpolate.
+            if (it == TimeWithPose_queue.begin() || it == TimeWithPose_queue.end()) {
+                // --- LOGGING TO ADD START ---
+                double req_time = timestamp.seconds();
+                double oldest_time = (TimeWithPose_queue.empty()) ? -1.0 : rclcpp::Time(TimeWithPose_queue.front().first).seconds();
+                double newest_time = (TimeWithPose_queue.empty()) ? -1.0 : rclcpp::Time(TimeWithPose_queue.back().first).seconds();
+                
+                RCLCPP_WARN(node_->get_logger(),
+                    "TF Lookup Failed! Req Time: %.4f | Buffer Range: [%.4f - %.4f] | Buffer Size: %lu",
+                    req_time, oldest_time, newest_time, TimeWithPose_queue.size());
+                // --- LOGGING TO ADD END ---
+
+                RCLCPP_WARN(node_->get_logger(),
+                "No match found for transform timestamp: %ld as transform queue is not aligned.",
+                timestamp.nanoseconds());
+                return false;
+            }
+            std::vector<double> pose = it->second;
+            kindrQuatT tf_newest(
+                kindrRotaT(pose[3], pose[4], pose[5], pose[6]),
+                Eigen::Matrix<double, 3, 1>(pose[0], pose[1], pose[2]));
     
-          int64_t offset_newest_ns = (it->first - timestamp).nanoseconds();
-          // We already checked that this is not the beginning.
-          it--;
-          pose = it->second;
-          kindrQuatT tf_oldest(
-              kindrRotaT(pose[3], pose[4], pose[5], pose[6]),
-              Eigen::Matrix<double, 3, 1>(pose[0], pose[1], pose[2]));
-          int64_t offset_oldest_ns = (timestamp - it->first).nanoseconds();
+            int64_t offset_newest_ns = (it->first - timestamp).nanoseconds();
+            // We already checked that this is not the beginning.
+            it--;
+            pose = it->second;
+            kindrQuatT tf_oldest(
+                kindrRotaT(pose[3], pose[4], pose[5], pose[6]),
+                Eigen::Matrix<double, 3, 1>(pose[0], pose[1], pose[2]));
+            int64_t offset_oldest_ns = (timestamp - it->first).nanoseconds();
     
-          // Interpolate between the two transformations using the exponential map.
-          float t_diff_ratio =
-              static_cast<float>(offset_oldest_ns) /
-              static_cast<float>(offset_newest_ns + offset_oldest_ns);
+            // Interpolate between the two transformations using the exponential map.
+            float t_diff_ratio =
+                static_cast<float>(offset_oldest_ns) /
+                static_cast<float>(offset_newest_ns + offset_oldest_ns);
     
-          Eigen::Matrix<double, 6, 1> diff_vector =
-              (tf_oldest.inverse() * tf_newest).log();
+            Eigen::Matrix<double, 6, 1> diff_vector =
+                (tf_oldest.inverse() * tf_newest).log();
     
-          kindrQuatT interpolate_tf = tf_oldest *
-                                      kindrQuatT::exp(t_diff_ratio * diff_vector) *
-                                      static_tf.inverse();
-          kindrT2Eigen(tf_matrix, interpolate_tf);
-          return true;
+            kindrQuatT interpolate_tf = tf_oldest *
+                                            kindrQuatT::exp(t_diff_ratio * diff_vector) *
+                                            static_tf.inverse();
+            kindrT2Eigen(tf_matrix, interpolate_tf);
+            return true;
         }
     }
 }

@@ -1,16 +1,16 @@
 vdb_gpdf_mapping_bag:
   ros__parameters:
-    lidar_topic: "/hus/ouster/points"
+    lidar_topic: "/dlio/odom_node/pointcloud/deskewed"
 
     # pose_source has three options: [0:tf_tree, 1:tf_topic, 2:odom_topic, 3: bag reader]
     # for tf_tree, need to provide child_frame and world_frame
     # for tf_topic, need to provide tf_topic
     # for odom_topic, need to provide odom_topic
     pose_source: 3
-    tf_topic: "/hus/tf"
-    tf_static_topic: "/hus/tf_static"
+    tf_topic: "/tf"
+    tf_static_topic: "/tf_static"
 
-    world_frame: "utm_local_gte"
+    world_frame: "odom"
     timestamp_tolerance_ms: 1.0
 
     debug_num_scan: -1
